@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>电子印章签署工作台</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+:root{
+  --primary:#5b6be8; --primary-dark:#4a58cf; --primary-light:#eef0fe;
+  --danger:#e5484d; --seal-red:#d0342c;
+  --bg:#f3f5fb; --panel:#ffffff; --border:#e4e7f2; --text:#2b2f3a; --muted:#8a90a3;
+  --radius:10px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{font-family:"Microsoft YaHei","PingFang SC",sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+
+/* ===== 顶栏 ===== */
+.topbar{height:52px;background:#3d4468;color:#fff;display:flex;align-items:center;padding:0 16px;gap:12px;flex-shrink:0}
+.topbar .btn-re{background:#4d547d;border:1px solid #6a71a0;color:#fff;border-radius:6px;padding:5px 12px;cursor:pointer;font-size:13px}
+.topbar .fname{flex:1;text-align:center;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topbar .fsize{font-size:12px;color:#b9bede;margin-left:6px;font-weight:400}
+.topbar .btn-del{background:transparent;border:1px solid #e58a8d;color:#ff9c9f;border-radius:6px;padding:5px 12px;cursor:pointer;font-size:13px}
+.topbar .btn-del:hover{background:rgba(229,72,77,.15)}
+.bridge-chip{font-size:12px;border-radius:20px;padding:3px 10px;background:rgba(255,255,255,.12);color:#cfd4f5;white-space:nowrap}
+.bridge-chip.on{background:#2f9e6e;color:#fff}
+.bridge-chip.copymode{background:#b98a1f;color:#fff}
+
+/* ===== 主体 ===== */
+.main{flex:1;display:flex;min-height:0}
+
+/* 中间预览区 */
+.viewer{flex:1;position:relative;min-width:0;background:#eceef6;display:flex;flex-direction:column}
+#pagesScroll{flex:1;overflow-y:auto;padding:24px 0;display:flex;flex-direction:column;align-items:center;gap:20px}
+.page-wrap{position:relative;background:#fff;box-shadow:0 2px 10px rgba(50,60,110,.14);flex-shrink:0}
+.page-wrap.placing{cursor:crosshair}
+.page-wrap canvas{display:block}
+.pageno-tag{position:absolute;top:-22px;left:0;font-size:12px;color:var(--muted)}
+/* 普通印章贴片 */
+.stamp{position:absolute;width:16%;aspect-ratio:1/1;transform:translate(-50%,-50%);cursor:grab;user-select:none;z-index:5;filter:drop-shadow(0 2px 5px rgba(160,30,30,.25))}
+.stamp:active{cursor:grabbing}
+.stamp img{width:100%;height:100%;pointer-events:none}
+.stamp .seal-ph{width:100%;height:100%;border:3px solid var(--seal-red);border-radius:50%;color:var(--seal-red);display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;font-weight:700;line-height:1.25;background:rgba(255,255,255,.35);pointer-events:none;word-break:break-all;padding:6%}
+.stamp:hover{outline:2px dashed var(--primary);outline-offset:2px}
+/* 骑缝章贴片：图表切片层（是否存在骑缝章由脚本控制显示） */
+.qifeng-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:6;display:none}
+.half-seal{position:absolute;right:0;transform:translateY(-50%);overflow:hidden;pointer-events:auto;cursor:ns-resize}
+.half-seal img{position:absolute;top:0;height:100%;width:calc(var(--n,1)*100%);left:calc((var(--i,1) - 1)*-100%);pointer-events:none;filter:drop-shadow(0 1px 3px rgba(160,30,30,.3))}
+.half-seal .seal-ph{width:100%;height:100%;background:var(--seal-red);opacity:.55;pointer-events:none}
+.half-seal:hover{outline:1px dashed var(--primary)}
+/* 单页/多页印章与骑缝章可同时存在于页面上：不再互相隐藏 */
+/* 拖拽跟随印章 */
+.drag-ghost{position:fixed;width:96px;height:96px;transform:translate(-50%,-50%);pointer-events:none;z-index:999;opacity:.85;filter:drop-shadow(0 4px 10px rgba(160,30,30,.3))}
+.drag-ghost img{width:100%;height:100%}
+.drag-ghost .seal-ph{width:100%;height:100%;border:3px solid var(--seal-red);border-radius:50%;color:var(--seal-red);display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;font-weight:700;background:rgba(255,255,255,.4);word-break:break-all;padding:6%}
+#dropMask{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(240,243,252,.88);z-index:20;font-size:16px;color:var(--primary);font-weight:600;border:2px dashed var(--primary);border-radius:12px;margin:16px}
+#emptyHint{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:10;color:var(--muted)}
+#emptyHint .big{font-size:18px;color:#5a6080}
+.zoombar{height:40px;background:var(--panel);border-top:1px solid var(--border);display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 16px;flex-shrink:0}
+.zoombar button{width:28px;height:26px;border:1px solid var(--border);background:#fff;border-radius:5px;cursor:pointer;font-size:15px;color:var(--text)}
+.zoombar button:hover{border-color:var(--primary);color:var(--primary)}
+.zoombar .zval{font-size:13px;min-width:44px;text-align:center;color:var(--muted)}
+
+/* 右侧面板 */
+.right-panel{width:280px;background:var(--panel);border-left:1px solid var(--border);display:flex;flex-direction:column;padding:14px 16px;gap:0;flex-shrink:0;overflow-y:auto}
+.tip-bar{display:flex;align-items:center;gap:8px;background:#fdf6e7;border:1px solid #f3e2bb;color:#a07b1c;font-size:12px;border-radius:8px;padding:8px 10px;margin-bottom:14px;line-height:1.5}
+.tip-bar .close{margin-left:auto;cursor:pointer;color:#c2ab77}
+.sec-title{font-size:15px;font-weight:600;text-align:center;margin:4px 0 12px}
+.sign-types{display:flex;gap:8px;justify-content:center;margin-bottom:14px}
+.sign-type{width:76px;padding:10px 4px;border:1.5px solid var(--border);border-radius:10px;text-align:center;cursor:pointer;font-size:13px;color:#5a6080;transition:.15s}
+.sign-type:hover{border-color:#b9c0f2}
+.sign-type.active{border-color:var(--primary);background:var(--primary-light);color:var(--primary);font-weight:600}
+.sign-type .ico{font-size:20px;display:block;margin-bottom:4px}
+#multiRange{display:none;background:#f7f8fd;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;color:#5a6080}
+#multiRange .row{display:flex;align-items:center;gap:8px;margin-top:6px}
+#multiRange input{width:64px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:13px;text-align:center}
+.qifeng-note{display:none;font-size:12px;color:var(--muted);background:#f7f8fd;border-radius:8px;padding:9px 12px;margin-bottom:12px;line-height:1.7}
+.sub-label{font-size:13px;color:#5a6080;margin:6px 0 8px;text-align:center;line-height:1.6}
+#sealList{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:10px;min-height:60px}
+.seal-item{border:1.5px solid var(--border);border-radius:10px;padding:8px 6px 6px;text-align:center;cursor:grab;transition:.15s;position:relative;user-select:none}
+.seal-item:hover{border-color:#b9c0f2;box-shadow:0 2px 8px rgba(90,100,180,.12)}
+.seal-item.active{border-color:var(--primary);background:var(--primary-light)}
+.seal-item .imgbox{width:58px;height:58px;margin:0 auto 4px;display:flex;align-items:center;justify-content:center}
+.seal-item img{max-width:100%;max-height:100%;pointer-events:none}
+.seal-item .seal-ph{width:54px;height:54px;border:2.5px solid var(--seal-red);border-radius:50%;color:var(--seal-red);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;line-height:1.2;word-break:break-all;padding:4px;margin:0 auto 4px}
+.seal-item .sname{font-size:12px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seal-item .sno{font-size:11px;color:var(--muted)}
+.seal-empty{grid-column:1/-1;text-align:center;color:var(--muted);font-size:12px;padding:14px 0;line-height:1.7}
+.panel-btns{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.panel-btns button{border:1px dashed #c3c9f5;background:#fafbff;color:var(--primary);border-radius:8px;padding:7px 0;font-size:13px;cursor:pointer}
+.panel-btns button:hover{background:var(--primary-light)}
+.bottom-btns{margin-top:auto;display:flex;gap:10px;padding-top:12px;border-top:1px solid var(--border)}
+.bottom-btns button{flex:1;padding:10px 0;border-radius:8px;font-size:14px;cursor:pointer;border:1px solid var(--border);background:#fff;color:#5a6080}
+.bottom-btns .primary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+.bottom-btns .primary:hover{background:var(--primary-dark)}
+.bottom-btns button:disabled{opacity:.5;cursor:not-allowed}
+
+/* ===== 弹框 ===== */
+.modal-mask{position:fixed;inset:0;background:rgba(40,44,70,.45);display:none;align-items:center;justify-content:center;z-index:1000}
+.modal-mask.show{display:flex}
+.modal{background:linear-gradient(180deg,#f4f5ff 0%,#ffffff 30%);border-radius:16px;width:640px;max-width:92vw;padding:22px 26px 24px;box-shadow:0 12px 40px rgba(40,50,120,.25)}
+.modal h3{color:var(--primary);font-size:17px;display:flex;align-items:center;gap:8px;margin-bottom:18px}
+.modal h3 .x{margin-left:auto;cursor:pointer;color:#b8bdd6;font-size:18px;font-weight:400}
+.modal label{font-size:14px;color:var(--text)}
+.modal label .req{color:var(--danger);margin-left:2px}
+.modal input[type=password]{width:100%;margin-top:8px;padding:12px 14px;border:1px solid #d9dcee;border-radius:10px;font-size:15px;outline:none;letter-spacing:2px}
+.modal input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(91,107,232,.15)}
+.modal-btns{display:flex;justify-content:flex-end;gap:12px;margin-top:22px}
+.modal-btns button{padding:9px 30px;border-radius:22px;font-size:14px;cursor:pointer;border:none}
+.modal-btns .cancel{background:#eceef6;color:#5a6080}
+.modal-btns .ok{background:var(--primary);color:#fff;font-weight:600}
+.modal-btns .ok:hover{background:var(--primary-dark)}
+.err-msg{color:var(--danger);font-size:12px;margin-top:6px;min-height:16px}
+#pwdFields .fld{margin-bottom:14px}
+#pwdFields .fld label{display:block}
+/* 多页签章页码弹窗 */
+.rd-seal{font-size:13px;color:#5a6080;background:#f7f8fd;border-radius:8px;padding:9px 12px;margin-bottom:16px}
+.rd-row{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.rd-row label{font-size:14px;color:var(--text);white-space:nowrap}
+.rd-row input[type=number]{width:96px;padding:9px 10px;border:1px solid #d9dcee;border-radius:10px;font-size:15px;text-align:center;outline:none}
+.rd-row input[type=number]:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(91,107,232,.15)}
+.rd-dash{color:var(--muted)}
+.rd-presets{display:flex;gap:8px;margin-bottom:6px}
+.rd-presets button{border:1px solid #d9dcee;background:#fafbff;color:#5a6080;border-radius:16px;padding:5px 14px;font-size:12px;cursor:pointer}
+.rd-presets button:hover{border-color:var(--primary);color:var(--primary)}
+#multiRange button#btnSetRange{border:1px solid #c3c9f5;background:#fff;color:var(--primary);border-radius:14px;padding:3px 12px;font-size:12px;cursor:pointer}
+#multiRange button#btnSetRange:hover{background:var(--primary-light)}
+.result-body{font-size:14px;line-height:1.8;max-height:52vh;overflow:auto}
+.result-body .ok-line{color:#1f925c;font-weight:700;font-size:16px}
+.result-body .fail-line{color:var(--danger);font-weight:700;font-size:16px}
+.result-body .kv{color:#5a6080}
+.result-body code{background:#f4f5fb;border:1px solid var(--border);border-radius:6px;padding:1px 6px;font-size:12px;word-break:break-all}
+.param-box{background:#f7f8fd;border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;font-family:Consolas,monospace;white-space:pre-wrap;word-break:break-all;max-height:180px;overflow:auto;margin-top:8px}
+
+/* ===== 签署完成：关闭界面、回到 SeaWork ===== */
+#doneMask{position:fixed;inset:0;z-index:3000;background:linear-gradient(180deg,#f2f5ff 0%,#ffffff 60%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px}
+#doneMask .dline{font-size:14px;color:#5a6080;max-width:82vw;word-break:break-all;line-height:1.7}
+#doneMask .dline code{background:#f4f5fb;border:1px solid var(--border);border-radius:6px;padding:2px 8px;font-size:13px}
+#doneMask .dnote{font-size:13px;color:#8a90a3;margin-top:8px;max-width:70vw;line-height:1.7}
+#doneMask .dbtns{display:flex;gap:12px;margin-top:16px}
+#doneMask .dbtns button{padding:10px 26px;border-radius:22px;border:1px solid #d9dcee;background:#fff;color:#5a6080;font-size:14px;cursor:pointer}
+#doneMask .dbtns .dprimary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+#doneMask .dbtns .dprimary:hover{background:var(--primary-dark)}
+</style>
+</head>
+<body>
+
+<!-- 顶栏 -->
+<header class="topbar">
+  <button class="btn-re" id="btnReSelect">⟲ 重新选择</button>
+  <div class="fname"><span id="fnameText">电子印章签署工作台</span><span class="fsize" id="fsizeText"></span></div>
+  <span class="bridge-chip" id="bridgeChip">检测桥接服务…</span>
+  <button class="btn-del" id="btnClearStamps">🗑 删除所有章</button>
+</header>
+
+<div class="main">
+  <!-- 中：预览 -->
+  <section class="viewer" id="viewer">
+    <div id="pagesScroll"></div>
+    <div id="emptyHint">
+      <div style="font-size:52px">📄</div>
+      <div class="big">请选择要签署的 PDF / OFD 文件</div>
+      <button id="btnPick" style="padding:10px 34px;border:none;border-radius:22px;background:var(--primary);color:#fff;font-size:14px;cursor:pointer">选择 PDF / OFD 文件</button>
+      <div style="font-size:12px">也可将 PDF 拖拽到本窗口 · 文件仅在本机处理</div>
+    </div>
+    <div id="dropMask">释放鼠标，载入 PDF / OFD 文件</div>
+    <div class="zoombar">
+      <button id="zoomOut">−</button><span class="zval" id="zoomVal">100%</span><button id="zoomIn">+</button>
+      <button id="btnFit" style="width:auto;padding:0 10px;font-size:12px">适应页面</button>
+    </div>
+  </section>
+
+  <!-- 右：签署面板 -->
+  <aside class="right-panel">
+    <div class="tip-bar"><span>💡</span><span id="tipText">拖动印章到预览区松开即可盖章，盖章后可随意拖动；双击印章可删除</span><span class="close" id="tipClose">✕</span></div>
+
+    <div class="sec-title">选择签署方式</div>
+    <div class="sign-types">
+      <div class="sign-type active" data-mode="single"><span class="ico">📃</span>单页签章</div>
+      <div class="sign-type" data-mode="multi"><span class="ico">📑</span>多页签章</div>
+      <div class="sign-type" data-mode="qifeng"><span class="ico">📜</span>骑缝签章</div>
+    </div>
+    <div id="multiRange">
+      多页签章：点击印章后弹窗选择签章页码范围，再在预览区点击放置
+      <div class="row" style="justify-content:space-between">
+        <span>已选页范围：<b id="rangeChip">未设置</b></span>
+        <button id="btnSetRange">重新设置</button>
+      </div>
+    </div>
+    <div class="qifeng-note" id="qifengNote">骑缝章沿文档右侧页缝加盖：<b>点一下印章即可添加</b>，添加后可上下拖动调整高度。</div>
+
+    <div class="sec-title" style="margin-top:6px">选择电子印章</div>
+    <div class="sub-label" id="sealHint">拖拽印章到预览区松开即盖章</div>
+    <div id="sealList"><div class="seal-empty">正在加载印章…</div></div>
+    <div class="panel-btns">
+      <button id="btnRefreshSeals">↻ 从平台同步我的印章</button>
+    </div>
+
+    <div class="bottom-btns">
+      <button id="btnBack">返回首页</button>
+      <button id="btnConfirm" class="primary" disabled>✓ 确认签署</button>
+    </div>
+  </aside>
+</div>
+
+<!-- 密码弹框 -->
+<div class="modal-mask" id="pwdMask">
+  <div class="modal">
+    <h3>⚠ 请输入印章签署密码 <span class="x" id="pwdClose">✕</span></h3>
+    <div id="pwdFields"></div>
+    <div class="err-msg" id="pwdErr"></div>
+    <div class="modal-btns">
+      <button class="cancel" id="pwdCancel">取 消</button>
+      <button class="ok" id="pwdOk">确 认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 多页签章：页码范围弹窗 -->
+<div class="modal-mask" id="rangeMask">
+  <div class="modal" style="width:520px">
+    <h3>📑 请选择签章页码范围 <span class="x" id="rangeClose">✕</span></h3>
+    <div class="rd-seal">印章：<b id="rangeSealName">印章</b> · <span id="rangeHint"></span></div>
+    <div class="rd-row">
+      <label>起始页</label><input type="number" id="rngA" min="1" value="1">
+      <span class="rd-dash">—</span>
+      <label>结束页</label><input type="number" id="rngB" min="1" value="1">
+    </div>
+    <div class="rd-presets" id="rangePresets">
+      <button data-preset="all">全部页</button>
+      <button data-preset="cur">当前页</button>
+      <button data-preset="first">首页</button>
+      <button data-preset="last">末页</button>
+    </div>
+    <div class="err-msg" id="rangeErr"></div>
+    <div class="modal-btns">
+      <button class="cancel" id="rangeCancel">取 消</button>
+      <button class="ok" id="rangeOk">确 认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 结果弹框 -->
+<div class="modal-mask" id="resMask">
+  <div class="modal">
+    <h3 id="resTitle">签署结果 <span class="x" id="resClose">✕</span></h3>
+    <div class="result-body" id="resBody"></div>
+    <div class="modal-btns" id="resBtns"></div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="application/pdf,.pdf,.ofd" hidden>
+
+<script>
+/* ================================================================
+ * 电子印章签署工作台
+ * 流程：载入PDF → 选签署方式 → 选印章（拖拽松开落章 / 骑缝点一下即加）
+ *      → 拖动调整位置 → 输入密码 → 自动组装 sign-commit 参数 → 桥接执签
+ * ================================================================ */
+pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+const $ = id => document.getElementById(id);
+const clamp01 = v => Math.min(1, Math.max(0, v));
+const state = {
+  pdfDoc:null, fileName:"", fileSize:0,
+  zoom:1, availW:800, availH:600,
+  mode:"single",                     // single | multi | qifeng
+  platformSeals:[],
+  selectedSeal:null,
+  stamps:[],                         // 签章：{id,page,x,y,sealType,multi,a,b}（各自独立，互不影响）
+  multiRange:{a:1,b:1},              // 多页签章当前选定的页码范围（由弹窗设置）
+  qifeng:null,                       // 骑缝签章：{sealType,y}
+  placing:false, pageCount:0,
+  ghostEl:null,
+  bridge:false, uploadedPath:null,
+  fileType:"pdf"                     // pdf | ofd（OFD 为原件类型，预览用转换后的 PDF）
+};
+let stampSeq = 1;
+
+/* ---------------- 桥接服务检测 ---------------- */
+async function detectBridge(){
+  try{
+    const r = await fetch("/api/ping"); const j = await r.json();
+    state.bridge = !!j.bridge;
+    const chip = $("bridgeChip");
+    if(state.bridge){
+      chip.textContent = j.hasConfig ? "● 桥接已连接 · 自动签署" : "● 桥接已连接 · 缺少 config.yaml";
+      chip.className = j.hasConfig ? "bridge-chip on" : "bridge-chip copymode";
+      // 桥接启动时若指定了待签署文件（SeaWork 收到签署指令下发），自动载入
+      if(j.preload && j.preload.path){
+        try{
+          const fr = await fetch("/api/preload");
+          if(fr.ok){
+            const buf = await fr.arrayBuffer();
+            await loadPdfBuffer(j.preload.name, buf, j.preload.path, j.preload.size, j.preload.type || "pdf");
+          }else{
+            let msg = "预载文件载入失败";
+            try{ msg = (await fr.json()).message || msg; }catch(e){}
+            alert(msg);
+          }
+        }catch(e){ console.warn("预载文件失败", e); }
+      }
+      loadPlatformSeals(false);
+    }else{
+      chip.textContent = "参数复制模式（未连接桥接）";
+      chip.className = "bridge-chip copymode";
+      renderSeals();
+    }
+  }catch(e){
+    state.bridge = false;
+    $("bridgeChip").textContent = "参数复制模式（未连接桥接）";
+    $("bridgeChip").className = "bridge-chip copymode";
+    renderSeals();
+  }
+}
+
+/* ---------------- 印章（仅平台印章） ---------------- */
+async function loadPlatformSeals(notify){
+  if(!state.bridge){ if(notify) alert("未连接桥接服务，无法从平台同步印章"); return; }
+  try{
+    const r = await fetch("/api/seals"); const j = await r.json();
+    const list = Array.isArray(j) ? j : (j.seals || j.data || []);
+    state.platformSeals = list.map(normalizeSeal);
+    renderSeals();
+    if(notify){
+      const n = state.platformSeals.length;
+      alert(n ? `已从平台同步 ${n} 枚印章` : "平台未返回印章列表，请确认账号已申领印章");
+    }
+  }catch(e){ if(notify) alert("同步印章失败：" + e.message); }
+}
+function normalizeSeal(s){
+  return {
+    sealType: String(s.sealType ?? s.sealNo ?? s.sealNum ?? s.no ?? s.id ?? ""),
+    name: String(s.name ?? s.sealName ?? s.seal_name ?? ("印章 " + (s.sealType ?? s.sealNo ?? ""))),
+    img: (typeof s.img === "string" && s.img) ? s.img : (s.image || s.sealImg || s.sealPerPic || ""),
+    sealSize: s.sealSize || "", expTime: s.expTime || s.exp_time || ""
+  };
+}
+function sealItemTitle(){
+  if(state.mode==="qifeng") return "点击即可添加骑缝章";
+  if(state.mode==="multi")  return "点击后弹窗选择签章页码范围";
+  return "按住拖到预览区松开即可盖章";
+}
+function allSeals(){ return state.platformSeals || []; }
+function renderSeals(){
+  const list = allSeals(), box = $("sealList");
+  box.innerHTML = "";
+  if(!list.length){
+    box.innerHTML = '<div class="seal-empty">暂无印章<br>请点击下方按钮从平台同步</div>';
+    state.selectedSeal = null; updateConfirmBtn(); return;
+  }
+  list.forEach(s=>{
+    const d = document.createElement("div");
+    d.className = "seal-item" + (state.selectedSeal===s.sealType ? " active":"");
+    const inner = s.img ? `<div class="imgbox"><img src="${s.img}" alt=""></div>` : `<div class="seal-ph">${escapeHtml(s.name)}</div>`;
+    d.innerHTML = `${inner}<div class="sname">${escapeHtml(s.name)}</div><div class="sno">编号 ${escapeHtml(s.sealType)}</div>`;
+    d.title = sealItemTitle();
+    d.addEventListener("mousedown", e=>onSealMouseDown(e, s.sealType));
+    box.appendChild(d);
+  });
+  updateConfirmBtn();
+}
+function selectSeal(sealType){
+  state.selectedSeal = sealType;
+  document.querySelectorAll(".seal-item").forEach(el=>{
+    const sno = el.querySelector(".sno");
+    el.classList.toggle("active", !!sno && sno.textContent === "编号 " + sealType);
+  });
+}
+/* 印章按住拖拽：松开鼠标即落章；骑缝模式点一下即添加；多页模式先弹窗选页码范围 */
+async function onSealMouseDown(ev, sealType){
+  ev.preventDefault();
+  selectSeal(sealType);
+  if(state.mode === "qifeng"){
+    addQifeng(sealType, state.qifeng ? state.qifeng.y : 0.5);
+    return;
+  }
+  if(state.mode === "multi"){
+    if(!state.pdfDoc){ alert("请先载入 PDF/OFD 文件"); return; }
+    const r = await askPageRange(sealType);   // 选择印章类型后弹窗选择页码范围
+    if(!r) return;
+    state.multiRange = r;
+    updateRangeChip();
+    startPlacing();                            // 进入待放置：鼠标跟随，点击预览区落章
+    return;
+  }
+  const ghost = makeGhostEl(sealType);
+  ghost.style.left = ev.clientX+"px"; ghost.style.top = ev.clientY+"px";
+  document.body.appendChild(ghost);
+
+  const onMove = e=>{ ghost.style.left = e.clientX+"px"; ghost.style.top = e.clientY+"px"; };
+  const onUp = e=>{
+    document.removeEventListener("mousemove", onMove);
+    document.removeEventListener("mouseup", onUp);
+    ghost.remove();
+    const wrap = hitPage(e.clientX, e.clientY);
+    if(wrap){
+      const p = posInWrap(wrap, e);
+      addStamp(+wrap.dataset.page, p.x, p.y, sealType);
+      stopPlacing();
+    }else{
+      startPlacing();   // 松手不在页面上：保持待放置状态，点页面即可落章
+    }
+  };
+  document.addEventListener("mousemove", onMove);
+  document.addEventListener("mouseup", onUp);
+}
+function hitPage(cx, cy){
+  const el = document.elementFromPoint(cx, cy);
+  return el && el.closest ? el.closest(".page-wrap") : null;
+}
+/* 尺寸按印章实际规格(mm)换算的跟随印章 */
+function makeGhostEl(sealType){
+  const seal = allSeals().find(s=>s.sealType===sealType);
+  const ghost = document.createElement("div");
+  ghost.className = "drag-ghost";
+  ghost.innerHTML = (seal && seal.img) ? `<img src="${seal.img}">` : `<div class="seal-ph">${escapeHtml(seal?seal.name:"印章")}</div>`;
+  const pw0 = pageWraps[0] && pageWraps[0].wrap.getBoundingClientRect().width;
+  if(pw0){
+    const d = sealDims(seal);
+    const px = Math.max(48, d.w/PAGE_W_MM*pw0);
+    ghost.style.width = px+"px"; ghost.style.height = (px*d.h/d.w)+"px";
+  }
+  return ghost;
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+/* ---------------- PDF 载入 ---------------- */
+$("btnPick").addEventListener("click", ()=>$("fileInput").click());
+$("btnReSelect").addEventListener("click", ()=>$("fileInput").click());
+$("fileInput").addEventListener("change", e=>{ if(e.target.files[0]) loadPdf(e.target.files[0]); e.target.value=""; });
+
+const viewer = $("viewer");
+["dragover","dragenter"].forEach(ev=>document.addEventListener(ev, e=>{ e.preventDefault(); $("dropMask").style.display="flex"; }));
+["dragleave","dragend"].forEach(ev=>document.addEventListener(ev, e=>{ if(e.target===document||e.relatedTarget===null) $("dropMask").style.display="none"; }));
+document.addEventListener("drop", async e=>{
+  e.preventDefault(); $("dropMask").style.display="none";
+  const files = [...(e.dataTransfer.files||[])];
+  const f = files.find(x=>/\.(pdf|ofd)$/i.test(x.name));
+  if(f) loadPdf(f);
+});
+
+async function loadPdf(file){
+  const m = /\.(pdf|ofd)$/i.exec(file.name);
+  if(!m){ alert("请选择 PDF 或 OFD 文件"); return; }
+  const isOfd = m[1].toLowerCase() === "ofd";
+
+  if(!isOfd){
+    const buf = await file.arrayBuffer();
+    await loadPdfBuffer(file.name, buf, null, file.size, "pdf");
+    return;
+  }
+  /* OFD：签署针对原始 OFD 文件；预览用桥接端转换出的 PDF（浏览器无法直接渲染 OFD） */
+  if(!state.bridge){
+    alert("OFD 文件需要本地桥接服务才能预览与签署：请回到 SeaWork 对话框发起签署（会自动启动桥接服务并唤起本界面）。");
+    return;
+  }
+  let uploaded = null;
+  try{
+    const buf = await file.arrayBuffer();
+    const r = await fetch("/api/upload", {method:"POST", headers:{"X-Filename":encodeURIComponent(file.name)}, body:buf});
+    const j = await r.json();
+    if(j.ok) uploaded = j.path;
+    else{ alert("文件上传到桥接服务失败：" + (j.message||"")); return; }
+  }catch(e){ alert("上传 OFD 失败：" + e.message); return; }
+
+  let pbuf = null;
+  try{
+    const pr = await fetch("/api/preview");
+    if(pr.ok){ pbuf = await pr.arrayBuffer(); }
+    else{
+      let msg = "OFD 预览转换失败";
+      try{ msg = (await pr.json()).message || msg; }catch(e){}
+      alert(msg + "\n\nOFD 文件已上传，可直接签署，但无法预览定位印章。");
+      return;
+    }
+  }catch(e){ alert("获取 OFD 预览失败：" + e.message); return; }
+
+  await loadPdfBuffer(file.name, pbuf, uploaded, file.size, "ofd");
+}
+/* serverPath 不为空表示文件已在本机桥接服务上（签署目标），无需再上传；
+   sourceType="ofd" 时 buf 是桥接转换出的 PDF 预览流，签署仍针对原 OFD */
+async function loadPdfBuffer(name, buf, serverPath, size, sourceType){
+  state.fileName = name; state.fileSize = size || buf.byteLength;
+  state.fileType = sourceType || "pdf";
+  $("fnameText").textContent = name;
+  $("fsizeText").textContent = "(" + (state.fileSize/1024).toFixed(1) + "KB)" + (state.fileType==="ofd" ? " · OFD" : "");
+  $("emptyHint").style.display = "none";
+
+  state.uploadedPath = serverPath || null;
+  if(!state.uploadedPath && state.bridge){
+    try{
+      const r = await fetch("/api/upload", {method:"POST", headers:{"X-Filename":encodeURIComponent(name)}, body:buf});
+      const j = await r.json();
+      if(j.ok) state.uploadedPath = j.path; else alert("文件上传到桥接服务失败：" + (j.message||""));
+    }catch(e){ console.warn(e); }
+  }
+
+  state.pdfDoc = await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+  state.pageCount = state.pdfDoc.numPages;
+  state.stamps = []; state.qifeng = null; stampSeq = 1;
+  state.multiRange = {a:1, b:state.pageCount};
+  updateRangeChip();
+  await buildPages();
+  renderSeals();
+}
+
+/* ---------------- 页面渲染 ---------------- */
+const pagesScroll = $("pagesScroll");
+let pageWraps = [], observer = null;
+
+async function buildPages(){
+  pagesScroll.innerHTML = ""; pageWraps = [];
+  if(observer){ observer.disconnect(); observer = null; }
+  state.zoom = 1;
+  state.availW = Math.max(240, viewer.clientWidth - 48);
+  state.availH = Math.max(320, pagesScroll.clientHeight - 56);
+
+  for(let i=1;i<=state.pageCount;i++){
+    const page = await state.pdfDoc.getPage(i);
+    const base = page.getViewport({scale:1});     // 按每页自身尺寸与旋转计算基准
+    const wrap = document.createElement("div");
+    wrap.className = "page-wrap"; wrap.dataset.page = i;
+    const canvas = document.createElement("canvas");
+    const layer = document.createElement("div");
+    layer.className = "stamps"; layer.style.cssText = "position:absolute;inset:0";
+    const qlayer = document.createElement("div");
+    qlayer.className = "qifeng-layer";
+    wrap.appendChild(canvas); wrap.appendChild(layer); wrap.appendChild(qlayer);
+    const tag = document.createElement("div"); tag.className="pageno-tag"; tag.textContent = "第 " + i + " 页";
+    wrap.appendChild(tag);
+    pagesScroll.appendChild(wrap);
+    const rec = {wrap, canvas, layer, qlayer, page, base, renderedKey:null, task:null};
+    pageWraps.push(rec);
+    applyPageSize(rec);                            // 先按尺寸占位，渲染前后布局稳定
+
+    wrap.addEventListener("click", e=>{
+      if(e.target.closest(".stamp") || e.target.closest(".half-seal")) return;
+      if(state.mode==="qifeng"){
+        if(state.selectedSeal) addQifeng(state.selectedSeal, posInWrap(wrap, e).y);
+        return;
+      }
+      if(state.placing && state.selectedSeal) placeStampWithEvent(i, e);
+    });
+  }
+
+  observer = new IntersectionObserver(ents=>{
+    ents.forEach(en=>{ if(en.isIntersecting) renderPage(+en.target.dataset.page); });
+  }, {root:pagesScroll, rootMargin:"800px 0px"});
+  pageWraps.forEach(w=>observer.observe(w.wrap));
+
+  renderQifeng();
+  state.stamps.forEach(renderStamp);
+  renderVisiblePages();
+}
+/* 每页各自「适应页面」：整页完整显示在可视区内（宽高取小者），混排尺寸/旋转页同样正常 */
+function pageViewport(rec){
+  const fit = Math.min(state.availW / rec.base.width, state.availH / rec.base.height);
+  const scale = fit * state.zoom;
+  return rec.page.getViewport({scale});
+}
+function applyPageSize(rec){
+  const v = pageViewport(rec);
+  const wpx = Math.round(v.width), hpx = Math.round(v.height);
+  rec.wrap.style.width = wpx+"px"; rec.wrap.style.height = hpx+"px";
+  rec.canvas.style.width = wpx+"px"; rec.canvas.style.height = hpx+"px";
+  return v;
+}
+async function renderPage(i){
+  const rec = pageWraps[i-1]; if(!rec) return;
+  const v = applyPageSize(rec);
+  const key = Math.round(v.width) + "x" + Math.round(v.height);
+  if(rec.renderedKey === key && rec.canvas.width > 2) return;
+  if(rec.task){ try{ rec.task.cancel(); }catch(e){} rec.task = null; }   // 打断同页旧渲染任务，避免重复渲染花屏
+  rec.canvas.width  = Math.max(1, Math.floor(v.width));
+  rec.canvas.height = Math.max(1, Math.floor(v.height));
+  let task = null;
+  try{
+    task = rec.page.render({canvasContext: rec.canvas.getContext("2d"), viewport: v});
+    rec.task = task;
+    await task.promise;
+    rec.renderedKey = key;
+  }catch(e){
+    if(e && e.name === "RenderingCancelledException") return;            // 缩放/滚动静默取消，属正常
+    console.warn("第 " + i + " 页渲染失败", e);
+  }finally{
+    if(rec.task === task) rec.task = null;
+  }
+}
+function renderVisiblePages(){
+  const sr = pagesScroll.getBoundingClientRect();
+  pageWraps.forEach((rec, idx)=>{
+    const r = rec.wrap.getBoundingClientRect();
+    if(r.bottom > sr.top - 900 && r.top < sr.bottom + 900) renderPage(idx+1);
+  });
+}
+function applyZoom(){
+  $("zoomVal").textContent = Math.round(state.zoom*100)+"%";
+  pageWraps.forEach(rec=>{ rec.renderedKey = null; applyPageSize(rec); });
+  renderQifeng();
+  renderVisiblePages();
+}
+/* 窗口尺寸变化：重算页面宽度并重绘（防抖） */
+let rzTimer = null;
+window.addEventListener("resize", ()=>{
+  clearTimeout(rzTimer);
+  rzTimer = setTimeout(()=>{
+    if(!state.pdfDoc) return;
+    state.availW = Math.max(240, viewer.clientWidth - 48);
+    state.availH = Math.max(320, pagesScroll.clientHeight - 56);
+    pageWraps.forEach(rec=>{ rec.renderedKey = null; applyPageSize(rec); });
+    renderQifeng();
+    renderVisiblePages();
+  }, 180);
+});
+$("zoomIn").addEventListener("click", ()=>{ state.zoom=Math.min(2.5,state.zoom+0.15); applyZoom(); });
+$("zoomOut").addEventListener("click", ()=>{ state.zoom=Math.max(0.35,state.zoom-0.15); applyZoom(); });
+$("btnFit").addEventListener("click", ()=>{ state.zoom=1; applyZoom(); });
+function posInWrap(wrap, e){
+  const rect = wrap.getBoundingClientRect();
+  return {x: clamp01((e.clientX-rect.left)/rect.width), y: clamp01((e.clientY-rect.top)/rect.height)};
+}
+
+/* ---------------- 普通签章：落章 / 拖动 ---------------- */
+function startPlacing(){
+  if(state.mode==="qifeng") return;
+  state.placing = true;
+  pageWraps.forEach(w=>w.wrap.classList.add("placing"));
+  if(state.selectedSeal && !state.ghostEl){      // 待放置时印章跟随鼠标
+    const g = makeGhostEl(state.selectedSeal);
+    g.style.opacity = ".55";
+    document.body.appendChild(g);
+    state.ghostEl = g;
+  }
+}
+function stopPlacing(){
+  state.placing = false;
+  pageWraps.forEach(w=>w.wrap.classList.remove("placing"));
+  if(state.ghostEl){ state.ghostEl.remove(); state.ghostEl = null; }
+}
+document.addEventListener("mousemove", e=>{
+  if(state.placing && state.ghostEl){
+    state.ghostEl.style.left = e.clientX+"px";
+    state.ghostEl.style.top = e.clientY+"px";
+  }
+});
+function placeStampWithEvent(pageNum, e){
+  const wrap = pageWraps[pageNum-1].wrap;
+  const p = posInWrap(wrap, e);
+  addStamp(pageNum, p.x, p.y, state.selectedSeal);
+  stopPlacing();
+}
+/* 印章尺寸：按平台下发的印章规格(mm)换算为页面宽度占比（A4 页宽 210mm） */
+const PAGE_W_MM = 210;
+function sealDims(seal){
+  const s = String((seal && seal.sealSize) || "");
+  let m = s.match(/(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*[*×xX]\s*(\d+(?:\.\d+)?)/);
+  if(m) return {w:parseFloat(m[1]), h:parseFloat(m[2])};
+  m = s.match(/(\d+(?:\.\d+)?)/);
+  return m ? {w:parseFloat(m[1]), h:parseFloat(m[1])} : {w:40, h:40};
+}
+/* 每页位置独立记录：s.pos[页码] = {x, y}
+   多页签章虽然在多页各放一枚，但每一枚都能单独拖动微调，互不影响 */
+function ensurePos(s, page){
+  if(!s.pos) s.pos = {};
+  if(!s.pos[page]){
+    const keys = Object.keys(s.pos);
+    const def = keys.length
+      ? s.pos[keys[0]]                                          // 沿用已有页的位置作为新页默认值
+      : {x: (typeof s.x==="number" ? s.x : 0.5),
+         y: (typeof s.y==="number" ? s.y : 0.5)};               // 首次落章位置
+    s.pos[page] = {x: def.x, y: def.y};
+  }
+  return s.pos[page];
+}
+function makeStampEl(s, page){
+  const seal = allSeals().find(x=>x.sealType===s.sealType);
+  const el = document.createElement("div");
+  el.className = "stamp"; el.dataset.id = s.id; el.dataset.page = page;
+  const p = ensurePos(s, page);
+  el.style.left = (p.x*100)+"%"; el.style.top = (p.y*100)+"%";
+  const d = sealDims(seal);
+  el.style.width = (d.w/PAGE_W_MM*100).toFixed(3)+"%";   // 宽 = 印章mm / 页宽210mm
+  el.style.aspectRatio = d.w + " / " + d.h;             // 高按规格比例（支持 40*30 等非正圆章）
+  el.innerHTML = (seal && seal.img) ? `<img src="${seal.img}" draggable="false">` : `<div class="seal-ph">${escapeHtml(seal?seal.name:"印章")}</div>`;
+  el.title = (stampPages(s).length > 1)
+    ? ("第 " + page + " 页 · 拖动只移动本页这一枚 · 双击删除本页这一枚")
+    : "拖动调整位置 · 双击删除";
+  el.addEventListener("mousedown", ev=>startDragStamp(ev, el, page));
+  el.addEventListener("dblclick", ev=>{ ev.stopPropagation(); removeStamp(el.dataset.id, Number(el.dataset.page)); });
+  return el;
+}
+/* 该印章应显示的页：单页=落章页；多页=记录在案的页（首次按 a~b 范围铺开） */
+function stampPages(s){
+  const max = state.pageCount || 1;
+  if(!s.multi) return [s.page];
+  if(s.pages && s.pages.length){
+    return s.pages.filter(p=>p>=1 && p<=max).slice().sort((x,y)=>x-y);
+  }
+  let a = Math.min(max, Math.max(1, s.a || 1));
+  let b = Math.min(max, Math.max(1, s.b || a));
+  if(a>b){ const t=a; a=b; b=t; }
+  const arr=[]; for(let p=a;p<=b;p++) arr.push(p);
+  return arr;
+}
+function renderStamp(s){
+  document.querySelectorAll('.stamp[data-id="'+s.id+'"]').forEach(el=>el.remove());
+  stampPages(s).forEach(p=>{
+    const w = pageWraps[p-1];
+    if(w) w.layer.appendChild(makeStampEl(s, p));
+  });
+}
+function addStamp(page, x, y, sealType){
+  const mr = state.multiRange || {a:page, b:page};
+  const multi = state.mode==="multi";
+  const s = {id:"s"+(stampSeq++), page, x, y, sealType, multi, pos:{}};
+  if(multi){
+    s.a = mr.a; s.b = mr.b;
+    s.pages = stampPages(s);                       // 按范围铺开
+    if(s.pages.indexOf(page) === -1){              // 落点若在范围外，一并纳入
+      s.pages.push(page); s.pages.sort((p,q)=>p-q);
+    }
+  }else{
+    s.pages = [page];
+  }
+  s.pos[page] = {x, y};
+  state.stamps.push(s);
+  renderStamp(s);
+  updateConfirmBtn();
+}
+/* 删除：传 page 时只删该页上的这一枚（多页章其余页保留）；只剩一页则整体删除 */
+function removeStamp(id, page){
+  const s = state.stamps.find(x=>x.id===id);
+  if(!s) return;
+  const pages = stampPages(s);
+  if(typeof page === "number" && pages.length > 1){
+    s.pages = pages.filter(p=>p!==page);
+    delete s.pos[page];
+    renderStamp(s);
+    updateConfirmBtn();
+    return;
+  }
+  state.stamps = state.stamps.filter(x=>x.id!==id);
+  document.querySelectorAll('.stamp[data-id="'+id+'"]').forEach(el=>el.remove());
+  updateConfirmBtn();
+}
+function startDragStamp(ev, el, page){
+  ev.preventDefault(); ev.stopPropagation();
+  const wrap = pageWraps[page-1].wrap, rect = wrap.getBoundingClientRect();
+  const stamp = state.stamps.find(s=>s.id===el.dataset.id);
+  if(!stamp) return;
+  const p = ensurePos(stamp, page);
+  const ox = ev.clientX - p.x*rect.width, oy = ev.clientY - p.y*rect.height;
+  const move = e=>{
+    // 只改本页这一枚的坐标，其它页的印章保持原位（可各自单独调整）
+    p.x = clamp01((e.clientX-ox)/rect.width);
+    p.y = clamp01((e.clientY-oy)/rect.height);
+    el.style.left = (p.x*100)+"%"; el.style.top = (p.y*100)+"%";
+  };
+  const up = ()=>{ document.removeEventListener("mousemove",move); document.removeEventListener("mouseup",up); };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+}
+
+/* ---------------- 骑缝签章：点一下即添加，10页一循环等分切片，可上下拖动 ---------------- */
+/* 切片规则：总页数 N
+   · N ≤ 10        ：印章按 N 等分，第 i 页取第 i 等份
+   · N > 10        ：每 10 页一个循环（第 1~10 页取第 1~10 等份，11~20 页再循环一轮…）
+                     末尾不足 10 页的部分：最后一页取第 10 等份，倒数第二页取第 9 等份，以此类推 */
+function qifengSliceOf(pageNo, total){
+  if(total <= 10) return {part: pageNo, total: total};
+  const full = Math.floor(total/10)*10;          // 完整循环覆盖的页数
+  if(pageNo <= full) return {part: ((pageNo-1)%10)+1, total: 10};
+  return {part: 10-(total-pageNo), total: 10};   // 尾部：从最后一个等份倒着排
+}
+function addQifeng(sealType, y){
+  state.qifeng = {sealType, y: (typeof y==="number" ? clamp01(y) : 0.5)};
+  renderQifeng();
+  updateConfirmBtn();
+}
+function renderQifeng(){
+  document.querySelectorAll(".half-seal").forEach(el=>el.remove());
+  const q = state.qifeng; if(!q){
+    pageWraps.forEach(w=>{ w.qlayer.style.display = "none"; });
+    return;
+  }
+  pageWraps.forEach(w=>{ w.qlayer.style.display = "block"; });
+  const seal = allSeals().find(s=>s.sealType===q.sealType);
+  const d = sealDims(seal);
+  const N = state.pageCount;
+  pageWraps.forEach((w, idx)=>{
+    const {part, total} = qifengSliceOf(idx+1, N);
+    const el = document.createElement("div");
+    el.className = "half-seal";
+    el.style.top = (q.y*100)+"%";
+    el.style.width = ((d.w/PAGE_W_MM*100)/total).toFixed(3)+"%";   // 每等份宽度 = 印章宽 / 等份数
+    el.style.aspectRatio = (d.w/total) + " / " + d.h;              // 高度 = 印章实际高度
+    el.style.setProperty("--n", total);
+    el.style.setProperty("--i", part);
+    el.innerHTML = (seal && seal.img) ? `<img src="${seal.img}" draggable="false">` : `<div class="seal-ph"></div>`;
+    el.title = "第 " + (idx+1) + " 页 · 印章第 " + part + "/" + total + " 等份 · 上下拖动调整高度 · 双击删除";
+    el.addEventListener("mousedown", ev=>startDragQifeng(ev));
+    el.addEventListener("dblclick", ev=>{ ev.stopPropagation(); state.qifeng=null; renderQifeng(); updateConfirmBtn(); });
+    w.qlayer.appendChild(el);
+  });
+}
+function startDragQifeng(ev){
+  ev.preventDefault(); ev.stopPropagation();
+  const q = state.qifeng; if(!q) return;
+  const wrap = ev.target.closest(".page-wrap") || pageWraps[0].wrap;
+  const move = e=>{
+    const rect = wrap.getBoundingClientRect();
+    q.y = clamp01((e.clientY-rect.top)/rect.height);
+    document.querySelectorAll(".half-seal").forEach(el=>{ el.style.top = (q.y*100)+"%"; });
+  };
+  const up = ()=>{ document.removeEventListener("mousemove",move); document.removeEventListener("mouseup",up); };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+}
+
+/* ---------------- 顶栏操作 ---------------- */
+$("btnClearStamps").addEventListener("click", ()=>{
+  state.stamps = []; state.qifeng = null;
+  document.querySelectorAll(".stamp").forEach(el=>el.remove());
+  document.querySelectorAll(".half-seal").forEach(el=>el.remove());
+  updateConfirmBtn();
+});
+$("tipClose").addEventListener("click", e=>e.target.parentElement.style.display="none");
+
+/* ---------------- 签署方式切换 ---------------- */
+document.querySelectorAll(".sign-type").forEach(el=>{
+  el.addEventListener("click", ()=>{
+    document.querySelectorAll(".sign-type").forEach(x=>x.classList.remove("active"));
+    el.classList.add("active");
+    state.mode = el.dataset.mode;
+    document.body.classList.toggle("mode-qifeng", state.mode==="qifeng");
+    $("multiRange").style.display = state.mode==="multi" ? "block":"none";
+    $("qifengNote").style.display = state.mode==="qifeng" ? "block":"none";
+    document.querySelectorAll(".seal-item").forEach(it=>{ it.title = sealItemTitle(); });
+    if(state.mode==="qifeng"){
+      stopPlacing();
+      $("sealHint").textContent = "点一下印章即可添加骑缝章";
+      $("tipText").textContent = "骑缝章沿右侧页缝加盖，添加后可上下拖动调整高度；双击可删除";
+      if(state.selectedSeal) addQifeng(state.selectedSeal, state.qifeng ? state.qifeng.y : 0.5);
+    }else if(state.mode==="multi"){
+      stopPlacing();
+      $("sealHint").textContent = "点击印章 → 弹窗选页范围 → 预览区点击放置";
+      $("tipText").textContent = "多页签章：点击印章后弹窗选择页码范围，再在预览区点击放置；印章会铺满所选范围的每一页，每页那一枚都能单独拖动微调（双击只删除该页那一枚）";
+      updateRangeChip();
+    }else{
+      $("sealHint").textContent = "拖拽印章到预览区松开即盖章";
+      $("tipText").textContent = "拖动印章到预览区松开即可盖章，盖章后可随意拖动；双击印章可删除";
+      if(state.selectedSeal) startPlacing();
+    }
+    updateConfirmBtn();
+  });
+});
+
+/* ---------------- 多页签章：页码范围弹窗 ---------------- */
+function updateRangeChip(){
+  const r = state.multiRange || {};
+  $("rangeChip").textContent = (r.a && r.b)
+    ? (r.a===r.b ? (r.a+" 页") : (r.a+" - "+r.b+" 页")) : "未设置";
+}
+function curVisiblePage(){
+  let best = 1, bestD = Infinity;
+  const rootTop = pagesScroll.getBoundingClientRect().top;
+  pageWraps.forEach((w,idx)=>{
+    const d = Math.abs(w.wrap.getBoundingClientRect().top - rootTop);
+    if(d < bestD){ bestD = d; best = idx+1; }
+  });
+  return best;
+}
+/* 选择印章类型后弹出：选择签章页码范围 */
+function askPageRange(sealType){
+  return new Promise(resolve=>{
+    const max = state.pageCount || 1;
+    const seal = allSeals().find(s=>s.sealType===sealType);
+    $("rangeSealName").textContent = seal ? seal.name : "印章";
+    $("rangeHint").textContent = "当前文档共 " + max + " 页";
+    const a = $("rngA"), b = $("rngB");
+    a.max = max; b.max = max;
+    const init = state.multiRange || {a:1, b:max};
+    a.value = init.a; b.value = init.b;
+    $("rangeErr").textContent = "";
+    $("rangeMask").classList.add("show");
+    setTimeout(()=>a.focus(), 50);
+
+    const read = ()=>{
+      let x = Math.round(+a.value) || 1, y = Math.round(+b.value) || max;
+      x = Math.min(max, Math.max(1, x)); y = Math.min(max, Math.max(1, y));
+      if(x > y){ const t = x; x = y; y = t; }
+      return {a:x, b:y};
+    };
+    const onOk = ()=>{
+      const r = read();
+      if(!(r.a>=1 && r.b<=max && r.a<=r.b)){ $("rangeErr").textContent = "页码范围无效（1 ~ "+max+" 页）"; return; }
+      a.value = r.a; b.value = r.b;
+      cleanup(); resolve(r);
+    };
+    const onCancel = ()=>{ cleanup(); resolve(null); };
+    const onPreset = ev=>{
+      const p = ev.target.dataset && ev.target.dataset.preset;
+      if(!p) return;
+      if(p==="all"){ a.value=1; b.value=max; }
+      else if(p==="cur"){ const v=curVisiblePage(); a.value=v; b.value=v; }
+      else if(p==="first"){ a.value=1; b.value=1; }
+      else if(p==="last"){ a.value=max; b.value=max; }
+      $("rangeErr").textContent = "";
+    };
+    const onKey = e=>{ if(e.key==="Enter") onOk(); if(e.key==="Escape") onCancel(); };
+    function cleanup(){
+      $("rangeMask").classList.remove("show");
+      $("rangeOk").removeEventListener("click", onOk);
+      $("rangeCancel").removeEventListener("click", onCancel);
+      $("rangeClose").removeEventListener("click", onCancel);
+      $("rangePresets").removeEventListener("click", onPreset);
+      $("rangeMask").removeEventListener("keydown", onKey);
+    }
+    $("rangeOk").addEventListener("click", onOk);
+    $("rangeCancel").addEventListener("click", onCancel);
+    $("rangeClose").addEventListener("click", onCancel);
+    $("rangePresets").addEventListener("click", onPreset);
+    $("rangeMask").addEventListener("keydown", onKey);
+  });
+}
+/* 面板「重新设置」：更新页码范围；已有印章可选是否同步应用 */
+$("btnSetRange").addEventListener("click", async ()=>{
+  if(!state.pdfDoc){ alert("请先载入 PDF/OFD 文件"); return; }
+  const sealType = state.selectedSeal || (allSeals()[0] && allSeals()[0].sealType);
+  if(!sealType){ alert("请先选择印章"); return; }
+  const r = await askPageRange(sealType);
+  if(!r) return;
+  state.multiRange = r;
+  updateRangeChip();
+  const mine = state.stamps.filter(s=>s.multi);
+  if(mine.length && confirm("是否把新范围应用到已放置的 " + mine.length + " 枚多页印章？")){
+    mine.forEach(s=>{
+      s.a = r.a; s.b = r.b;
+      s.pages = null;                                    // 回到「按范围铺开」模式
+      Object.keys(s.pos).forEach(k=>{                     // 清理范围外页面的旧位置
+        const p = +k; if(p < r.a || p > r.b) delete s.pos[p];
+      });
+      renderStamp(s);                                     // 范围内每页仍保留各自已调好的位置
+    });
+  }
+});
+
+function updateConfirmBtn(){
+  const ok = !!state.pdfDoc && (state.stamps.length > 0 || !!state.qifeng);
+  $("btnConfirm").disabled = !ok;
+}
+
+/* ---------------- 确认签署：密码 → 提交 ---------------- */
+$("btnConfirm").addEventListener("click", async ()=>{
+  // 检索文件中所有印章：单页章 + 多页章 + 骑缝章，一个不漏
+  const types = new Set(state.stamps.map(s=>s.sealType));
+  if(state.qifeng) types.add(state.qifeng.sealType);
+  const usedSealTypes = [...types];
+  if(!usedSealTypes.length){ alert("请先添加印章"); return; }
+  const pins = await askPins(usedSealTypes);           // 一个弹框内逐枚输入
+  if(!pins) return;                                    // 用户取消
+  submitSign(pins);
+});
+
+/* 密码弹框：一次列出所有已用印章，各占一行输入框 */
+function askPins(sealTypes){
+  return new Promise(resolve=>{
+    const box = $("pwdFields"); box.innerHTML = "";
+    const inputs = [];
+    sealTypes.forEach(st=>{
+      const seal = allSeals().find(s=>s.sealType===st);
+      const name = seal ? seal.name : "印章";
+      const fld = document.createElement("div");
+      fld.className = "fld";
+      fld.innerHTML = `<label>${escapeHtml(name)}密码<span class="req">*</span></label>
+        <input type="password" maxlength="6" autocomplete="off" placeholder="请输入${escapeHtml(name)}签署密码(6位数)">`;
+      box.appendChild(fld);
+      inputs.push({sealType:st, input:fld.querySelector("input")});
+    });
+    $("pwdErr").textContent = "";
+    $("pwdMask").classList.add("show");
+    setTimeout(()=>{ if(inputs[0]) inputs[0].input.focus(); }, 50);
+    const onOk = ()=>{
+      const pins = {};
+      for(const it of inputs){
+        const v = it.input.value.trim();
+        if(!/^\d{6}$/.test(v)){ $("pwdErr").textContent = "请为每枚印章输入 6 位数字签署密码"; it.input.focus(); return; }
+        pins[it.sealType] = v;
+      }
+      cleanup(); resolve(pins);
+    };
+    const onCancel = ()=>{ cleanup(); resolve(null); };
+    const onKey = e=>{ if(e.key==="Enter") onOk(); if(e.key==="Escape") onCancel(); };
+    function cleanup(){
+      $("pwdMask").classList.remove("show");
+      $("pwdOk").removeEventListener("click",onOk);
+      $("pwdCancel").removeEventListener("click",onCancel);
+      $("pwdClose").removeEventListener("click",onCancel);
+      box.removeEventListener("keydown",onKey);
+    }
+    $("pwdOk").addEventListener("click",onOk);
+    $("pwdCancel").addEventListener("click",onCancel);
+    $("pwdClose").addEventListener("click",onCancel);
+    box.addEventListener("keydown",onKey);
+  });
+}
+
+/* 组装 signList（与技能 sign-commit 参数完全对应） */
+function buildSignList(pins){
+  const list = [];
+  const entry = (sealType,pin,posPages,posX,posY,sst)=>({
+    sealType:String(sealType), pin:String(pin),
+    posPages:String(posPages ?? ""),
+    posX:String(posX ?? ""), posY:String(posY ?? ""),
+    sealSignType:String(sst)
+  });
+  const r3 = v => Math.round(v*1000)/1000;
+  const keyOf = (s,page)=>{ const p = ensurePos(s,page); return r3(p.x)+","+r3(p.y); };
+  // 单页/多页印章 + 骑缝章全部纳入同一次签署（互不覆盖）
+  state.stamps.forEach(s=>{
+    const pages = stampPages(s);
+    if(!pages.length) return;
+    // 每页位置独立，可能各不相同：把「位置相同的连续页」合并为一条（如 1-5，7-9）
+    const emit = (a,b)=>{
+      const p = ensurePos(s,a);
+      /* ANCHOR-FIX-v1：平台把 posX/posY 解读为印章「外接矩形左下角」，而本界面记录的 p.x/p.y 是
+         印章「中心点」（.stamp 用 translate(-50%,-50%) 定位、posInWrap 直接取落点比例）。
+         提交前不换算，成品会整体偏右上各半个印章。故此处减半宽、加半高（y 轴向下）。
+         非方章用各自半宽 / 半高（如 40*30 章）；页高按页面实际纵横比换算，不写死 A4。
+         骑缝条目（sealSignType="1"）在下方单独构造，语义不同，不走本换算。 */
+      const d  = sealDims(allSeals().find(x=>x.sealType===s.sealType));
+      const wrap = pageWraps[a-1] && pageWraps[a-1].wrap;
+      const rect = wrap ? wrap.getBoundingClientRect() : null;
+      const ar   = (rect && rect.width) ? (rect.height / rect.width) : (297/210);
+      const hx   = (d.w/2) / PAGE_W_MM;              // 半宽占页宽
+      const hy   = (d.h/2) / (PAGE_W_MM * ar);       // 半高占页高
+      list.push(entry(s.sealType, pins[s.sealType],
+                      (a===b ? String(a) : (a+"-"+b)),
+                      r3(clamp01(p.x-hx)), r3(clamp01(p.y+hy)), "0"));
+    };
+    let a = pages[0], b = pages[0], k = keyOf(s, pages[0]);
+    for(let i=1;i<pages.length;i++){
+      const k2 = keyOf(s, pages[i]);
+      if(k2 === k && pages[i] === b+1){ b = pages[i]; }
+      else { emit(a,b); a = pages[i]; b = pages[i]; k = k2; }
+    }
+    emit(a,b);
+  });
+  if(state.qifeng){
+    // 骑缝章：技能脚本的校验规则要求 posPages/posX 必须非空（空字符串会被判为「缺少字段」而整条命令失败），
+    // 因此按骑缝语义补占位值——页码取全文档范围、posX 取页面水平中线；实际落章由 sealSignType="1" 决定，
+    // 高度仍由用户拖动的 posY 控制。
+    const n = state.pageCount || 1;
+    list.push(entry(state.qifeng.sealType, pins[state.qifeng.sealType],
+                    (n > 1 ? ("1-" + n) : "1"), "0.5", r3(state.qifeng.y), "1"));
+  }
+  return list;
+}
+
+async function submitSign(pins){
+  const signList = buildSignList(pins);
+  const payload = { file: state.uploadedPath || state.fileName, fileName: state.fileName, data:{ flag:"0", signList } };
+
+  if(state.bridge && state.uploadedPath){
+    // 立即关闭界面：请求以 keepalive 发出，页面关闭后仍会完整送达桥接执行；
+    // 成功或失败均写入 last_result.json，由 SeaWork 在任务结束时直接输出结果与文件
+    try{
+      fetch("/api/sign",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(payload),keepalive:true}).catch(()=>{});
+    }catch(e){}
+    closeImmediately();
+  }else{
+    fallbackCopy(payload);
+  }
+}
+
+/* 提交后立即关闭签署界面（浏览器拦截自动关闭时保留极简提示） */
+function closeImmediately(){
+  const overlay = document.createElement("div");
+  overlay.id = "doneMask";
+  overlay.innerHTML = `
+    <div style="font-size:48px">🖊️</div>
+    <div style="font-size:20px;font-weight:700;color:#1f925c">签署已提交</div>
+    <div class="dnote" id="doneNote">签署界面即将关闭，请回到 SeaWork 查看签署结果与已签署文件…</div>`;
+  document.body.appendChild(overlay);
+  const tryClose = ()=>{ try{ window.close(); }catch(e){} };
+  setTimeout(tryClose, 120);
+  setTimeout(tryClose, 650);
+  setTimeout(()=>{
+    const n = $("doneNote");
+    if(n) n.textContent = "若页面未自动关闭，请手动关闭本标签页；签署结果将由 SeaWork 直接输出，无需在本页等待。";
+  }, 1300);
+}
+
+function fallbackCopy(payload){
+  window.__lastParams = payload;
+  showResult("warn","已生成签章参数（复制模式）",
+    `<div class="kv">当前未连接本地桥接服务。请复制下方参数，回到 SeaWork 对话框发送「签署」并粘贴参数，即可完成签章：</div>
+     <div class="param-box">${escapeHtml(JSON.stringify(payload,null,2))}</div>
+     <div class="kv" style="margin-top:6px;color:#a07b1c">提示：posX/posY 为印章中心点占页面宽高的比例（原点左上角），由界面拖拽位置自动计算。</div>`,
+    [{text:"复制签章参数",cls:"ok",act:"copy"},{text:"关 闭",cls:"cancel",act:"close"}]);
+}
+
+function showResult(kind,title,html,btns){
+  $("resTitle").firstChild.textContent = title+" ";
+  $("resBody").innerHTML = html;
+  const bx = $("resBtns"); bx.innerHTML="";
+  btns.forEach(b=>{
+    const btn = document.createElement("button");
+    btn.className = b.cls; btn.textContent = b.text;
+    btn.addEventListener("click", ()=>{
+      if(b.act==="copy"){
+        const txt = JSON.stringify(window.__lastParams || {}, null, 2);
+        navigator.clipboard.writeText(txt).then(()=>{ btn.textContent="✔ 已复制"; setTimeout(()=>btn.textContent="复制签章参数",1500); });
+      }else{ $("resMask").classList.remove("show"); }
+    });
+    bx.appendChild(btn);
+  });
+  if(btns.length) $("resMask").classList.add("show");
+}
+$("resClose").addEventListener("click", ()=>$("resMask").classList.remove("show"));
+
+/* ---------------- 其他 ---------------- */
+$("btnBack").addEventListener("click", ()=>location.reload());
+$("btnRefreshSeals").addEventListener("click", async ()=>{
+  if(!state.bridge){ alert("未连接桥接服务"); return; }
+  const btn = $("btnRefreshSeals");
+  btn.textContent = "↻ 同步中…"; btn.disabled = true;
+  try{
+    const r = await fetch("/api/seals/refresh",{method:"POST"});
+    const j = await r.json();
+    if(j.ok) await loadPlatformSeals(false);
+    else alert("同步失败：" + (j.message||"未知错误"));
+  }catch(e){ alert("同步失败：" + e.message); }
+  btn.textContent = "↻ 从平台同步我的印章"; btn.disabled = false;
+});
+
+detectBridge();
+</script>
+</body>
+</html>
